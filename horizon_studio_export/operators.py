@@ -8,7 +8,9 @@ from pathlib import Path
 import bpy
 from mathutils import Vector
 from .validation import candidate_objects, check_objects
-from .packaging import convert_textures_to_png
+from .packaging import package_textures
+from .texture_settings import options
+from .texture_validation import validate_selected_textures
 
 
 def safe_name(name):
@@ -113,17 +115,16 @@ def export_once(context, source_objects, outfile, settings):
         if 'FINISHED' not in result or not outfile.is_file():
             raise RuntimeError(f"Blender did not create {outfile.name}")
     converted = []
-    warnings = []
-    missing = []
-    non_png = []
-    if settings.convert_png:
-        converted, warnings, missing, non_png = convert_textures_to_png(outfile, settings.overwrite)
-    if missing:
-        warnings.append(f"Missing texture references: {', '.join(missing)}")
-    if non_png:
-        warnings.append(f"Non-PNG texture references remain: {', '.join(non_png)}")
+    issues = []
+    if settings.convert_png or settings.normalise_png:
+        converted, issues = package_textures(outfile, settings.overwrite,
+                                            settings.normalise_png, options(settings))
+    errors = [f for f in issues if f['severity'] == 'ERROR']
+    if errors:
+        raise RuntimeError('PNG export validation failed: ' + '; '.join(f['message'] for f in errors))
     return {'file': str(outfile), 'objects': [o.name for o in source_objects],
-            'png_converted': converted, 'warnings': warnings}
+            'png_converted': converted, 'texture_findings': issues,
+            'warnings': [f['message'] for f in issues if f['severity'] == 'WARNING']}
 
 
 class HORIZON_OT_validate(bpy.types.Operator):
@@ -153,8 +154,12 @@ class HORIZON_OT_export(bpy.types.Operator):
         if not settings.validate_first:
             warnings = []
         root = Path(bpy.path.abspath(settings.directory)).resolve()
-        report = {'version': '0.1.0', 'timestamp_utc': datetime.now(timezone.utc).isoformat(),
-                  'scope': settings.scope, 'warnings': warnings, 'assets': []}
+        report = {'version': '0.2.0', 'timestamp_utc': datetime.now(timezone.utc).isoformat(),
+                  'scope': settings.scope, 'warnings': warnings, 'assets': [],
+                  'texture_preflight': validate_selected_textures(objects,bpy)}
+        if settings.validate_first and any(f['severity']=='ERROR' for f in report['texture_preflight']):
+            self.report({'ERROR'}, 'Texture preflight failed; run Validate Textures for details')
+            return {'CANCELLED'}
         if settings.scope == 'INDIVIDUAL':
             groups = [([o], safe_name(o.name)) for o in objects]
         else:

@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "horizon_studio_export"
-version = "0.1.0"
+version = "0.2.0"
 name = "Blender to Horizon Studio Export"
 tagline = "Export USDA scenes and PNG textures for Meta Horizon Studio"
 maintainer = "Aisjam <https://aisjam.com.au/>"

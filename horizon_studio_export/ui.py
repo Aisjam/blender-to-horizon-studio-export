@@ -27,6 +27,25 @@ class HORIZON_PT_main(bpy.types.Panel):
         mat.label(text='Materials & Textures', icon='MATERIAL')
         mat.prop(settings, 'export_materials')
         mat.prop(settings, 'convert_png')
+        box = layout.box()
+        row = box.row(align=True)
+        row.prop(settings, 'texture_settings_expanded', text='Texture Settings', icon='TRIA_DOWN' if settings.texture_settings_expanded else 'TRIA_RIGHT', emboss=False)
+        if settings.texture_settings_expanded:
+            box.prop(settings, 'png_preset')
+            box.prop(settings, 'normalise_png')
+            col = box.column(align=True)
+            col.enabled = settings.normalise_png
+            for key in ('png_colour','png_depth','png_resolution','png_resize_mode',
+                        'png_pot','png_resampling','png_compression','png_strip_metadata',
+                        'png_colour_space','png_interlaced'):
+                col.prop(settings, key)
+        row = box.row(align=True)
+        row.operator('horizon_studio.validate_textures', text='Validate Textures', icon='CHECKMARK')
+        row.operator('horizon_studio.normalise_textures', text='Normalise Textures', icon='IMAGE_DATA')
+        box.operator('horizon_studio.test_textures', text='Generate Test Textures', icon='FILE_IMAGE')
+        if settings.texture_report:
+            for line in settings.texture_report.split('\n')[:8]:
+                box.label(text=line[:96], icon='INFO')
         out = layout.box()
         out.label(text='Output', icon='FILE_FOLDER')
         out.prop(settings, 'overwrite')
