@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "horizon_studio_export"
-version = "0.2.0"
+version = "0.3.0"
 name = "Blender to Horizon Studio Export"
 tagline = "Export USDA scenes and PNG textures for Meta Horizon Studio"
 maintainer = "Aisjam <https://aisjam.com.au/>"
@@ -9,3 +9,4 @@ website = "https://github.com/Aisjam/blender-to-horizon-studio-export"
 tags = ["Import-Export", "Pipeline"]
 blender_version_min = "5.2.0"
 license = ["SPDX:GPL-3.0-or-later"]
+

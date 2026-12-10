@@ -11,6 +11,8 @@ from .validation import candidate_objects, check_objects
 from .packaging import package_textures
 from .texture_settings import options
 from .texture_validation import validate_selected_textures
+from .naming_actions import prepare_plans
+from .usd_naming import process_stage
 
 
 def safe_name(name):
@@ -30,6 +32,12 @@ def temporary_export_objects(context, source_objects, settings):
     context.scene.collection.children.link(staging)
     copies = []
     temp_meshes = []
+    material_copies = []
+    material_plan = []
+    source_to_temp = {}
+    if settings.use_horizon_naming and settings.export_materials and settings.update_usda_references:
+        material_plan = prepare_plans(source_objects,settings)
+    plans_by_name = {p['original']:p for p in material_plan}
     try:
         depsgraph = context.evaluated_depsgraph_get()
         for source in source_objects:
@@ -40,6 +48,16 @@ def temporary_export_objects(context, source_objects, settings):
             obj.matrix_world = source.matrix_world.copy()
             staging.objects.link(obj)
             copies.append(obj)
+            if material_plan:
+                for idx,mat in enumerate(mesh.materials):
+                    if mat is None:continue
+                    if mat.name not in source_to_temp:
+                        cloned=mat.copy()
+                        cloned.name='HSPTmpMaterial'+str(len(source_to_temp)+1)
+                        source_to_temp[mat.name]=cloned
+                        material_copies.append(cloned)
+                        plans_by_name[mat.name]['temporary']=cloned.name
+                    mesh.materials[idx]=source_to_temp[mat.name]
         if copies and settings.origin != 'KEEP':
             if settings.origin == 'OBJECT':
                 origin = source_objects[0].matrix_world.translation.copy()
@@ -57,7 +75,7 @@ def temporary_export_objects(context, source_objects, settings):
             obj.select_set(True)
         if copies:
             context.view_layer.objects.active = copies[0]
-        yield copies
+        yield copies, material_plan
     finally:
         for obj in copies:
             bpy.data.objects.remove(obj, do_unlink=True)
@@ -65,6 +83,8 @@ def temporary_export_objects(context, source_objects, settings):
             if mesh.users == 0:
                 bpy.data.meshes.remove(mesh)
         bpy.data.collections.remove(staging)
+        for mat in material_copies:
+            if mat.users==0:bpy.data.materials.remove(mat)
         bpy.ops.object.select_all(action='DESELECT')
         for obj in original_selected:
             if obj.name in bpy.data.objects:
@@ -83,7 +103,7 @@ def export_once(context, source_objects, outfile, settings):
     outfile.parent.mkdir(parents=True, exist_ok=True)
     if outfile.exists() and not settings.overwrite:
         raise FileExistsError(f"File already exists: {outfile.name}")
-    with temporary_export_objects(context, source_objects, settings):
+    with temporary_export_objects(context, source_objects, settings) as (_, naming_plans):
         result = bpy.ops.wm.usd_export(
             filepath=str(outfile),
             check_existing=False,
@@ -122,9 +142,25 @@ def export_once(context, source_objects, outfile, settings):
     errors = [f for f in issues if f['severity'] == 'ERROR']
     if errors:
         raise RuntimeError('PNG export validation failed: ' + '; '.join(f['message'] for f in errors))
+    naming_findings=[]
+    naming_manifest=[]
+    if settings.use_horizon_naming and settings.export_materials:
+        if settings.update_usda_references:
+            try:
+                naming_findings,naming_manifest=process_stage(outfile,naming_plans,settings)
+            except ImportError:
+                naming_findings=[{'severity':'WARNING','message':'OpenUSD Python bindings unavailable: naming skipped safely'}]
+            except Exception as exc:
+                # Do not silently claim naming succeeded. Original USD was exported;
+                # leave it intact and report an integration failure.
+                naming_findings=[{'severity':'ERROR','message':f'USD material naming failed: {exc}'}]
+                raise RuntimeError(naming_findings[0]['message']) from exc
+        else:
+            naming_findings=[{'severity':'WARNING','message':'USD Reference Updates disabled; material and texture renaming skipped'}]
     return {'file': str(outfile), 'objects': [o.name for o in source_objects],
+            'horizon_naming':naming_manifest,'naming_findings':naming_findings,
             'png_converted': converted, 'texture_findings': issues,
-            'warnings': [f['message'] for f in issues if f['severity'] == 'WARNING']}
+            'warnings': [f['message'] for f in issues if f['severity'] == 'WARNING']+[f['message'] for f in naming_findings if f['severity'] in ('WARNING','ERROR')]}
 
 
 class HORIZON_OT_validate(bpy.types.Operator):
@@ -153,8 +189,14 @@ class HORIZON_OT_export(bpy.types.Operator):
             return {'CANCELLED'}
         if not settings.validate_first:
             warnings = []
+        if settings.use_horizon_naming and settings.update_usda_references and settings.export_materials:
+            try:
+                from pxr import Usd, UsdShade, Sdf
+            except ImportError:
+                self.report({'ERROR'}, 'Horizon naming requires Blender OpenUSD Python bindings; ordinary export remains available if naming is disabled')
+                return {'CANCELLED'}
         root = Path(bpy.path.abspath(settings.directory)).resolve()
-        report = {'version': '0.2.0', 'timestamp_utc': datetime.now(timezone.utc).isoformat(),
+        report = {'version': '0.3.0', 'timestamp_utc': datetime.now(timezone.utc).isoformat(),
                   'scope': settings.scope, 'warnings': warnings, 'assets': [],
                   'texture_preflight': validate_selected_textures(objects,bpy)}
         if settings.validate_first and any(f['severity']=='ERROR' for f in report['texture_preflight']):
@@ -192,3 +234,4 @@ def register():
 def unregister():
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
+

@@ -39,8 +39,36 @@ class HORIZON_PT_main(bpy.types.Panel):
                         'png_pot','png_resampling','png_compression','png_strip_metadata',
                         'png_colour_space','png_interlaced'):
                 col.prop(settings, key)
+        # Horizon material naming is nested under Texture Settings, and fully opt-in.
+        if settings.texture_settings_expanded:
+            naming=box.box()
+            naming.prop(settings,'naming_expanded',text='Horizon Texture Naming',
+                icon='TRIA_DOWN' if settings.naming_expanded else 'TRIA_RIGHT',emboss=False)
+            if settings.naming_expanded:
+                naming.prop(settings,'use_horizon_naming')
+                ncol=naming.column(align=True)
+                ncol.enabled=settings.use_horizon_naming
+                ncol.prop(settings,'material_detection')
+                if settings.material_detection=='MANUAL':ncol.prop(settings,'manual_material_type')
+                for prop in ('rename_exported_materials','rename_exported_textures',
+                             'pack_channels','update_usda_references'):
+                    ncol.prop(settings,prop)
+                nr=ncol.row(align=True)
+                nr.operator('horizon_studio.preview_naming',text='Preview Naming',icon='VIEWZOOM')
+                nr.operator('horizon_studio.validate_naming',text='Validate Naming',icon='CHECKMARK')
+                for item in settings.naming_preview:
+                    mp=ncol.box()
+                    mp.label(text=item.original,icon='MATERIAL')
+                    mp.prop(item,'material_type',text='Override')
+                    mp.label(text='Detected: '+item.detected[:50])
+                    mp.label(text='Proposed: '+item.exported[:50])
+                    mp.label(text='Source: '+item.image_names[:65])
+                    mp.label(text='PNG: '+item.output_textures[:65])
+                    mp.label(text='Channels: '+item.channels[:65])
+                    mp.label(text='Status: '+item.status[:65])
+                if settings.naming_report:ncol.label(text=settings.naming_report[:100],icon='INFO')
         row = box.row(align=True)
-        row.operator('horizon_studio.validate_textures', text='Validate Textures', icon='CHECKMARK')
+        row.operator('horizon_studio.validate_textures' , text='Validate Textures', icon='CHECKMARK')
         row.operator('horizon_studio.normalise_textures', text='Normalise Textures', icon='IMAGE_DATA')
         box.operator('horizon_studio.test_textures', text='Generate Test Textures', icon='FILE_IMAGE')
         if settings.texture_report:
@@ -73,3 +101,4 @@ def unregister():
     bpy.types.TOPBAR_MT_file_export.remove(export_menu)
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
+

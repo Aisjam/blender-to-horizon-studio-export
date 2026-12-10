@@ -1,12 +1,34 @@
 """Persist export preferences on the Blender scene."""
 import bpy
-from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringProperty, IntProperty
+from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringProperty, IntProperty, CollectionProperty
 
 
 def _update_preset(self, context):
     if self.png_preset != 'CUSTOM':
         from .texture_settings import apply_preset
         apply_preset(self, self.png_preset)
+
+
+class HORIZON_PG_naming_preview(bpy.types.PropertyGroup):
+    original: StringProperty(name="Original Material")
+    detected: StringProperty(name="Detected Type")
+    exported: StringProperty(name="Export Material")
+    image_names: StringProperty(name="Source Textures")
+    output_textures: StringProperty(name="Export Textures")
+    channels: StringProperty(name="Channels")
+    status: StringProperty(name="Validation")
+    material_type: EnumProperty(name="Material Type", items=[
+        ('AUTOMATIC','Automatic','Use node analysis'),
+        ('STANDARD','Standard PBR','Standard lit material'),
+        ('SINGLE_METAL','Single Texture Metallic PBR','Requires verified packing'),
+        ('DOUBLE','Double Texture PBR','Base+roughness and metal+emission+occlusion'),
+        ('UNLIT','Unlit','Colour without lighting'),
+        ('BLEND','Unlit Blend','Unlit with blended opacity'),
+        ('TRANSPARENT','Transparent','Lit with alpha blend'),
+        ('MASKED','Masked','Lit with alpha clip'),
+        ('VXC','Vertex Colour PBR','Vertex colour'),
+        ('VXM','Vertex Colour Single Texture','Vertex colour with a map'),
+        ('UIO','UI Optimised','Manual only')],default='AUTOMATIC')
 
 
 class HORIZON_PG_export_settings(bpy.types.PropertyGroup):
@@ -52,11 +74,31 @@ class HORIZON_PG_export_settings(bpy.types.PropertyGroup):
     png_strip_metadata: BoolProperty(name="Strip Metadata", default=False)
     png_colour_space: EnumProperty(name="Colour Space", items=[('PRESERVE','Preserve','Keep embedded colour annotations'),('SRGB','sRGB','Set sRGB profile tag; does not change pixels'),('LINEAR','Linear','Set linear gamma tag; does not change pixels')], default='PRESERVE')
     png_interlaced: BoolProperty(name="Interlacing", default=False)
+    naming_expanded: BoolProperty(name="Horizon Texture Naming", default=False)
+    use_horizon_naming: BoolProperty(name="Use Horizon Naming Conventions",default=False,
+        description="Opt-in legacy Horizon Worlds suffix rules; Studio USDA support is not verified")
+    material_detection: EnumProperty(name="Material Detection",items=[
+        ('AUTO','Automatic','Analyse active shader connections and per-material overrides'),
+        ('MANUAL','Manual','Use the selected manual material type')],default='AUTO')
+    manual_material_type: EnumProperty(name="Manual Material Type",items=[
+        ('STANDARD','Standard PBR','Standard material'),('SINGLE_METAL','Single Texture Metallic PBR','Metallic packing'),
+        ('DOUBLE','Double Texture PBR','Double map'),('UNLIT','Unlit','Unlit'),('BLEND','Unlit Blend','Alpha blend'),
+        ('TRANSPARENT','Transparent','Lit alpha blend'),('MASKED','Masked','Binary alpha'),
+        ('VXC','Vertex Colour PBR','Vertex colour'),('VXM','Vertex Colour Single Texture','Vertex colour and image'),
+        ('UIO','UI Optimised','UI material')],default='STANDARD')
+    rename_exported_materials: BoolProperty(name="Rename Exported Materials",default=True)
+    rename_exported_textures: BoolProperty(name="Rename Exported Textures",default=True)
+    pack_channels: BoolProperty(name="Pack Texture Channels",default=False,
+        description="Only verified USD PreviewSurface mappings are packed; unsupported cases remain unchanged")
+    update_usda_references: BoolProperty(name="Update USDA References",default=True,
+        description="Update USD shader inputs using OpenUSD instead of raw text replacement")
+    naming_preview: CollectionProperty(type=HORIZON_PG_naming_preview)
+    naming_report: StringProperty(name="Naming Findings",default='',options={'SKIP_SAVE'})
     texture_report: StringProperty(name="Texture Findings", default='', options={'SKIP_SAVE'})
     last_report: StringProperty(name="Last Report", default="", options={'SKIP_SAVE'})
 
 
-CLASSES = (HORIZON_PG_export_settings,)
+CLASSES = (HORIZON_PG_naming_preview, HORIZON_PG_export_settings,)
 
 
 def register():
@@ -69,3 +111,4 @@ def unregister():
     del bpy.types.Scene.horizon_studio_export
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
+
