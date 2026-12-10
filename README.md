@@ -4,6 +4,8 @@
 
 **Version 0.3.0 (prototype)** · **Blender 5.2+** · **Meta Horizon Studio**
 
+[Horizon studio link](https://developers.meta.com/horizon/studio)
+
 Export Blender mesh assets as ASCII Universal Scene Description (`.usda`) files with locally referenced PNG textures. This add-on uses Blender's built-in USD exporter and adds a single panel for preparing files for **Meta Horizon Studio**.
 
 ## What it does
