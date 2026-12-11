@@ -45,7 +45,7 @@ For a simple manual installation, copy the entire `horizon_studio_export` folder
 | Control | What it does |
 |---|---|
 | **Mode: Selected Objects** | Exports selected mesh objects together as one USDA. |
-| **Mode: Individual Assets** | Exports each selected mesh separately, with its own folder and USDA. |
+| **Mode: Individual Assets** | Exports each selected mesh to a separate USDA directly in the export folder, with one shared textures folder. |
 | **Mode: Active Collection** | Exports mesh objects from the active collection and its child collections. |
 | **Mode: Entire Scene** | Exports all mesh objects in the scene. |
 | **Export Folder** | Sets the output folder. `//` means relative to the current `.blend` file. |
@@ -98,14 +98,15 @@ For Individual Assets:
 
 ```text
 Exports/HorizonStudio/
-├── Tower/
-│   ├── Tower.usda
-│   └── textures/
-├── Platform/
-│   ├── Platform.usda
-│   └── textures/
+├── Tower.usda
+├── Platform.usda
+├── textures/
+│   ├── Stone_hs_a1b2c3d4e5f6.png
+│   └── Gradient_4Color_hs_b2c3d4e5f6a1.png
 └── horizon_export_report.json
 ```
+
+Individual USDA files use relative `./textures/…` references to the shared directory. Identical image files are reused across assets and later exports to the same folder. If different images have the same name, collision-safe names keep existing assets intact; optional Horizon channel-map suffixes remain at the end of the filename. USD material definitions stay in each asset, and the shared image files are stored once. Keep the USDA files and shared textures directory together when moving or importing them. Existing per-asset folders from earlier exports are not changed or removed.
 
 ## Technical limitations and known issues
 
@@ -117,7 +118,7 @@ Exports/HorizonStudio/
 | **Geometry Nodes instances** | Some instance-only results require a **Realize Instances** node. |
 | **PNG** | PNG-to-PNG normalisation uses a pure-Python encoder. Non-PNG conversion still goes through Blender and can quantise floating-point or HDR pixel values. |
 | **Alpha textures** | Transparency and filtering must be checked in Horizon Studio. |
-| **Texture collisions** | Output texture names now contain hashes to avoid different files sharing one destination; identical encoded PNG files are shared. |
+| **Texture collisions** | Output textures are collision-safe; identical ordinary images are shared across assets. Named Horizon channel maps retain their material base and suffix. |
 | **Scene exports** | Only mesh geometry is exported: cameras, lights, volumes, curves and animations are excluded. |
 | **Pivot** | Export-level translation does not modify original Blender transforms. Group pivot uses the first object for Object Origin. |
 | **Existing exports** | A failed export may leave partial output files. |
@@ -362,6 +363,6 @@ Every test texture is non-interlaced and has the same basic colour swatch patter
 
 ### Automated checks
 
-Run `python -m unittest discover -s tests -v` from the repository root. Tests cover PNG headers/CRC, damage, dimensions, RGB/RGBA, 8/16-bit values, transparency, indexed/grayscale conversion, interlacing, metadata, resampling, generated tests, collision-safe output names, sharing identical images, and USDA texture path rewriting.
+Run `python -m unittest discover -s tests -v` from the repository root. Tests cover PNG headers/CRC, damage, dimensions, RGB/RGBA, 8/16-bit values, transparency, indexed/grayscale conversion, interlacing, metadata, resampling, generated tests, collision-safe output names, sharing identical images across asset exports, and USDA texture path rewriting. The batch layout and report paths can also be smoke-tested with `blender -b --factory-startup --python-exit-code 1 --python tests/blender_shared_export_smoke.py` (the USD backend is stubbed; this does not validate actual USD export or Horizon Studio import).
 
 **Not yet tested inside Blender 5.2 or the Meta Horizon Studio importer.** This is a compatibility investigation tool, not a guarantee that a syntactically valid PNG will be accepted by Studio.
