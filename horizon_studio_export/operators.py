@@ -1,6 +1,7 @@
 """Export workflow for Meta Horizon Studio."""
 import json
 import re
+import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 import bpy
 from mathutils import Vector
 from .validation import candidate_objects, check_objects
-from .packaging import package_textures
+from .packaging import package_textures, SharedTexturePool
 from .texture_settings import options
 from .texture_validation import validate_selected_textures
 from .naming_actions import prepare_plans
@@ -99,10 +100,7 @@ def temporary_export_objects(context, source_objects, settings):
                 pass
 
 
-def export_once(context, source_objects, outfile, settings):
-    outfile.parent.mkdir(parents=True, exist_ok=True)
-    if outfile.exists() and not settings.overwrite:
-        raise FileExistsError(f"File already exists: {outfile.name}")
+def _export_staged(context, source_objects, outfile, settings):
     with temporary_export_objects(context, source_objects, settings) as (_, naming_plans):
         result = bpy.ops.wm.usd_export(
             filepath=str(outfile),
@@ -163,6 +161,46 @@ def export_once(context, source_objects, outfile, settings):
             'warnings': [f['message'] for f in issues if f['severity'] == 'WARNING']+[f['message'] for f in naming_findings if f['severity'] in ('WARNING','ERROR')]}
 
 
+def export_once(context, source_objects, outfile, settings, texture_pool=None):
+    """Export in isolation, then publish with shared texture dependencies."""
+    outfile.parent.mkdir(parents=True, exist_ok=True)
+    if outfile.exists() and not settings.overwrite:
+        raise FileExistsError(f"File already exists: {outfile.name}")
+    if texture_pool is None:
+        texture_pool = SharedTexturePool(outfile.parent)
+    with tempfile.TemporaryDirectory(prefix='.horizon_export_', dir=outfile.parent) as temp:
+        staged = Path(temp) / outfile.name
+        asset = _export_staged(context, source_objects, staged, settings)
+        names = texture_pool.publish(staged, outfile, settings.overwrite)
+    asset['file'] = str(outfile)
+    # The stage may have created intermediate PNGs that no longer have a
+    # reference after optional channel packing. Only report published files.
+    asset['png_converted'] = list(dict.fromkeys(
+        names[name] for name in asset['png_converted'] if name in names))
+    for entry in asset['horizon_naming']:
+        if entry['texture'] in names:
+            entry['texture'] = names[entry['texture']]
+    return asset
+
+
+def individual_asset_names(objects):
+    """Avoid overwrites when differently named objects sanitise to the same name."""
+    used = set()
+    reserved = {safe_name(obj.name).casefold() for obj in objects}
+    for obj in objects:
+        base = safe_name(obj.name)
+        name = base
+        index = 2
+        while name.casefold() in used:
+            name = f'{base}_{index}'
+            index += 1
+            while name.casefold() in reserved:
+                name = f'{base}_{index}'
+                index += 1
+        used.add(name.casefold())
+        yield name
+
+
 class HORIZON_OT_validate(bpy.types.Operator):
     bl_idname = 'horizon_studio.validate'
     bl_label = 'Validate Assets'
@@ -203,16 +241,15 @@ class HORIZON_OT_export(bpy.types.Operator):
             self.report({'ERROR'}, 'Texture preflight failed; run Validate Textures for details')
             return {'CANCELLED'}
         if settings.scope == 'INDIVIDUAL':
-            groups = [([o], safe_name(o.name)) for o in objects]
+            groups = [([o], name) for o, name in zip(objects, individual_asset_names(objects))]
         else:
             groups = [(objects, safe_name(settings.filename))]
         try:
             root.mkdir(parents=True, exist_ok=True)
+            texture_pool = SharedTexturePool(root)
             for source_objects, name in groups:
-                # Separate directories prevent texture collisions during batch export.
-                folder = root / name if settings.scope == 'INDIVIDUAL' else root
-                filename = folder / (name + '.usda')
-                report['assets'].append(export_once(context, source_objects, filename, settings))
+                filename = root / (name + '.usda')
+                report['assets'].append(export_once(context, source_objects, filename, settings, texture_pool))
             if settings.write_report:
                 (root / 'horizon_export_report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
         except Exception as exc:

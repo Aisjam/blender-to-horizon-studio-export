@@ -36,7 +36,7 @@ class HORIZON_PG_export_settings(bpy.types.PropertyGroup):
     filename: StringProperty(name="Asset Name", default="Horizon_Asset", description="Name of a single USDA file")
     scope: EnumProperty(name="Export Mode", items=[
         ('SELECTED', "Selected Objects", "Export all selected mesh objects in one USDA"),
-        ('INDIVIDUAL', "Individual Assets", "Export each selected mesh object to a separate USDA"),
+        ('INDIVIDUAL', "Individual Assets", "Export each selected mesh to a USDA in the export folder, sharing one textures folder"),
         ('COLLECTION', "Active Collection", "Export mesh objects in the active collection and its children"),
         ('SCENE', "Entire Scene", "Export all mesh objects in the scene"),
     ], default='SELECTED')

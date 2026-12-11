@@ -1,8 +1,7 @@
 """Package and verify USD asset dependencies without overwriting input textures."""
 import hashlib
-import json
 import re
-import shutil
+import os
 from pathlib import Path
 
 ASSET_RE = re.compile(r'@([^@\r\n]+)@')
@@ -123,3 +122,99 @@ def convert_textures_to_png(usda_path, overwrite=True):
     remaining=[ref for ref in references(Path(usda_path).read_text(encoding='utf-8'))
                if is_texture_reference(ref) and Path(ref).suffix.lower()!='.png']
     return converted,warnings,missing,remaining
+
+
+# These suffixes describe channel layouts, not just image content. Keep both
+# the material base and its suffix intact when publishing packed Horizon maps.
+_HORIZON_SUFFIX = re.compile(r'(_MESA|_MEO|_BR|_BA|_B)$', re.IGNORECASE)
+
+
+class SharedTexturePool:
+    """Publish completed exports into one directory without replacing shared images.
+
+    Blender writes raw textures beside its USDA using source basenames. Run
+    that export in isolation, then publish only the final referenced files.
+    """
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.folder = self.root / 'textures'
+        self._files = None
+        self._fingerprints = {}
+
+    @staticmethod
+    def _key(path, data):
+        return (path.suffix.lower(), hashlib.sha256(data).digest())
+
+    def _initialise(self):
+        if self._files is not None:
+            return
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._files = {}
+        for path in sorted(self.folder.iterdir()):
+            self._files[path.name.casefold()] = path
+            # Named channel maps are reused by matching name instead, so a
+            # material never inherits an unrelated material's packed map name.
+            if path.is_file() and is_texture_reference(path.name) and not _HORIZON_SUFFIX.search(path.stem):
+                self._fingerprints.setdefault(self._key(path, path.read_bytes()), path)
+
+    def store(self, source):
+        """Reuse identical ordinary textures; preserve named channel-map suffixes."""
+        self._initialise()
+        data = source.read_bytes()
+        key = self._key(source, data)
+        suffix_match = _HORIZON_SUFFIX.search(source.stem)
+        if not suffix_match and key in self._fingerprints:
+            return self._fingerprints[key]
+        stem = source.stem
+        suffix = suffix_match.group(0) if suffix_match else ''
+        base = stem[:-len(suffix)] if suffix else stem
+        name = source.name
+        index = 2
+        while name.casefold() in self._files:
+            existing = self._files[name.casefold()]
+            if existing.is_file() and existing.read_bytes() == data:
+                return existing
+            name = f'{base}{index:02d}{suffix}{source.suffix}'
+            index += 1
+        target = self.folder / name
+        # Never overwrite an existing image: earlier USDA files may reference it.
+        with target.open('xb') as stream:
+            stream.write(data)
+        self._files[name.casefold()] = target
+        if not suffix_match:
+            self._fingerprints[key] = target
+        return target
+
+    def publish(self, staged_usda, outfile, overwrite=True):
+        """Move an isolated USDA to root and rebase its image references.
+
+        Return a mapping of staged texture filenames to final texture filenames
+        for the export report. A missing dependency prevents publication.
+        """
+        staged_usda, outfile = Path(staged_usda), Path(outfile)
+        if outfile.exists() and not overwrite:
+            raise FileExistsError(f'File already exists: {outfile.name}')
+        content = staged_usda.read_text(encoding='utf-8')
+        sources = {}
+        for ref in dict.fromkeys(references(content)):
+            source = _source_path(staged_usda, ref)
+            # Include any file Blender exported inside its texture directory,
+            # even when it is an image format not recognised by the PNG tools.
+            if not is_texture_reference(ref) and not source.is_relative_to(staged_usda.parent.resolve() / 'textures'):
+                continue
+            if not source.is_file():
+                raise FileNotFoundError(f'Missing exported texture: {ref}')
+            sources[ref] = source
+
+        changes = {}
+        names = {}
+        for ref, source in sources.items():
+            target = self.store(source)
+            changes[ref] = './' + target.relative_to(self.root).as_posix()
+            names[source.name] = target.name
+        content = ASSET_RE.sub(lambda match: '@' + changes.get(match.group(1), match.group(1)) + '@', content)
+        staged_usda.write_text(content, encoding='utf-8')
+        # The temporary directory is inside root, so replacement is on the
+        # same filesystem and the old USDA survives if processing fails.
+        os.replace(staged_usda, outfile)
+        return names

@@ -17,7 +17,7 @@ for name in ('png_tools','texture_validation','packaging'):
     sys.modules[spec.name]=module
     spec.loader.exec_module(module)
 from horizon_studio_export.png_tools import encode_png
-from horizon_studio_export.packaging import package_textures,references
+from horizon_studio_export.packaging import package_textures,references,SharedTexturePool
 
 
 def make_png(rgb):
@@ -51,6 +51,91 @@ class TestPackagedReferences(unittest.TestCase):
             converted, issues=package_textures(usd,normalise=True)
             self.assertFalse(converted)
             self.assertEqual(sum(i['severity']=='ERROR' for i in issues),4) # errors during conversion and final checks
+
+class TestSharedTexturePool(unittest.TestCase):
+    def _stage(self, root, name, textures):
+        staging = root / ('staging_' + name)
+        staging.mkdir()
+        (staging / 'textures').mkdir()
+        refs = []
+        for filename, content in textures.items():
+            (staging / 'textures' / filename).write_bytes(content)
+            refs.append(f'asset inputs:file = @./textures/{filename}@')
+        usd = staging / (name + '.usda')
+        usd.write_text('\n'.join(refs), encoding='utf-8')
+        return usd
+
+    def test_assets_at_root_and_cross_asset_dedup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            red = make_png((255, 0, 0))
+            blue = make_png((0, 0, 255))
+            pool = SharedTexturePool(root)
+            first = self._stage(root, 'Tower', {'stone.png': red})
+            second = self._stage(root, 'Platform', {'different_name.png': red, 'stone.png': blue})
+            pool.publish(first, root / 'Tower.usda')
+            pool.publish(second, root / 'Platform.usda')
+            refs_a = references((root / 'Tower.usda').read_text())
+            refs_b = references((root / 'Platform.usda').read_text())
+            self.assertEqual(refs_a[0], refs_b[0])
+            self.assertNotEqual(refs_a[0], refs_b[1])
+            self.assertTrue(all(ref.startswith('./textures/') for ref in refs_a + refs_b))
+            self.assertEqual((root / refs_a[0]).read_bytes(), red)
+            self.assertEqual((root / refs_b[1]).read_bytes(), blue)
+            self.assertEqual(len(list((root / 'textures').iterdir())), 2)
+
+            # Fresh pool (later batch / re-export) also reuses existing images.
+            third = self._stage(root, 'Arch', {'yet_another.png': red})
+            SharedTexturePool(root).publish(third, root / 'Arch.usda')
+            self.assertEqual(references((root / 'Arch.usda').read_text()), refs_a)
+            self.assertEqual(len(list((root / 'textures').iterdir())), 2)
+
+    def test_packed_map_names_preserved_and_collisions_safe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            red = make_png((255, 0, 0))
+            blue = make_png((0, 0, 255))
+            pool = SharedTexturePool(root)
+            first = self._stage(root, 'Tower', {'Stone_BR.png': red})
+            second = self._stage(root, 'Platform', {'Stone_BR.png': blue, 'Stone_BA.png': red})
+            third = self._stage(root, 'Arch', {'Stone_BR.png': blue, 'Other_BR.png': red})
+            pool.publish(first, root / 'Tower.usda')
+            names = pool.publish(second, root / 'Platform.usda')
+            repeated = SharedTexturePool(root).publish(third, root / 'Arch.usda')
+            self.assertEqual(names['Stone_BR.png'], 'Stone02_BR.png')
+            self.assertEqual(repeated['Stone_BR.png'], names['Stone_BR.png'])
+            self.assertEqual(repeated['Other_BR.png'], 'Other_BR.png')
+            self.assertEqual(names['Stone_BA.png'], 'Stone_BA.png')
+            self.assertEqual((root / 'textures' / 'Stone_BR.png').read_bytes(), red)
+            self.assertEqual((root / 'textures' / 'Stone02_BR.png').read_bytes(), blue)
+
+    def test_failed_or_disallowed_publication_leaves_existing_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pool = SharedTexturePool(root)
+            asset = root / 'Tower.usda'
+            asset.write_text('existing')
+            staged = self._stage(root, 'Tower', {'unconverted.jpg': b'raw image'})
+            with self.assertRaises(FileExistsError):
+                pool.publish(staged, asset, overwrite=False)
+            self.assertEqual(asset.read_text(), 'existing')
+            self.assertFalse((root / 'textures').exists())
+            staged.write_text(staged.read_text() + '\n@./textures/missing.png@')
+            with self.assertRaises(FileNotFoundError):
+                pool.publish(staged, asset)
+            self.assertEqual(asset.read_text(), 'existing')
+            self.assertFalse((root / 'textures').exists())
+
+    def test_publish_without_png_conversion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pool = SharedTexturePool(root)
+            staged = self._stage(root, 'Tower', {'source.jpg': b'raw image'})
+            names = pool.publish(staged, root / 'Tower.usda')
+            self.assertEqual(names, {'source.jpg': 'source.jpg'})
+            self.assertEqual((root / 'textures' / 'source.jpg').read_bytes(), b'raw image')
+            self.assertEqual(references((root / 'Tower.usda').read_text()), ['./textures/source.jpg'])
+
 
 if __name__=='__main__':
     unittest.main()
