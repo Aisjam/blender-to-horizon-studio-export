@@ -1,7 +1,5 @@
 """Blender operators for PNG preflight, standalone normalisation and test assets."""
-import hashlib
 import json
-import re
 import tempfile
 from pathlib import Path
 
@@ -10,7 +8,7 @@ from .validation import candidate_objects
 from .texture_validation import source_textures, validate_selected_textures, finding
 from .png_tools import normalise_png, parse_png, generate_test_textures
 from .texture_settings import options
-from .packaging import package_textures
+from .packaging import package_textures, SharedTexturePool, png_filename
 
 
 def _save_reports(root, filename, issues):
@@ -96,6 +94,7 @@ class HORIZON_OT_normalise_textures(bpy.types.Operator):
         folder.mkdir(parents=True,exist_ok=True)
         issues=[]
         normalized=[]
+        pool=SharedTexturePool(folder.parent)
         for image in images:
             try:
                 data,source=_bytes_for_image(image)
@@ -104,16 +103,7 @@ class HORIZON_OT_normalise_textures(bpy.types.Operator):
                     issues.append(finding('WARNING',image.name,'Non-PNG converted through Blender; inspect colour values'))
                 result=normalise_png(data,**options(settings))
                 parse_png(result)
-                digest=hashlib.sha256(result).hexdigest()[:12]
-                stem=re.sub(r'[^A-Za-z0-9_.-]','_',Path(image.name).stem) or 'texture'
-                target=folder/f'{stem}_hs_{digest}.png'
-                if target.exists() and target.read_bytes()!=result:
-                    idx=2
-                    while (folder/f'{stem}_hs_{digest}_{idx}.png').exists():
-                        idx+=1
-                    target=folder/f'{stem}_hs_{digest}_{idx}.png'
-                if not target.exists():
-                    target.write_bytes(result)
+                target=pool.store_bytes(png_filename(source),result)
                 normalized.append(str(target))
                 issues.append(finding('INFO',image.name,'Normalised PNG: '+str(target)))
             except Exception as exc:

@@ -22,7 +22,7 @@ def _source_path(usda_path, ref):
     return source.resolve()
 
 
-def package_textures(usda_path, overwrite=True, normalise=False, options=None):
+def package_textures(usda_path, overwrite=True, normalise=False, options=None, texture_folder="textures"):
     """Repoint USDA refs to collision-safe local PNGs; return names, findings and errors.
 
     Non-PNG sources require Blender image loading. The normal PNG-to-PNG path uses
@@ -32,12 +32,10 @@ def package_textures(usda_path, overwrite=True, normalise=False, options=None):
     from .texture_validation import check_png, finding
     usda_path=Path(usda_path)
     content=usda_path.read_text(encoding='utf-8')
-    outdir=usda_path.parent/'textures'
-    outdir.mkdir(parents=True, exist_ok=True)
+    pool=SharedTexturePool(usda_path.parent, texture_folder)
     changes={}
     converted=[]
     issues=[]
-    fingerprints={}
     options=options or {}
     for ref in dict.fromkeys(references(content)):
         if not is_texture_reference(ref):
@@ -73,31 +71,14 @@ def package_textures(usda_path, overwrite=True, normalise=False, options=None):
             checks,_=check_png(ref,result)
             if any(c['severity']=='ERROR' for c in checks):
                 raise ValueError('Resulting PNG failed integrity validation')
-            digest=hashlib.sha256(result).hexdigest()
-            # Identical encoded images map to one file, across shared materials.
-            if digest in fingerprints:
-                newref=fingerprints[digest]
-            else:
-                # Content hash makes names unique regardless of same source basename.
-                stem=re.sub(r'[^A-Za-z0-9_.-]','_',source.stem) or 'texture'
-                name=f'{stem}_hs_{digest[:12]}.png'
-                target=outdir/name
-                if target.exists() and target.read_bytes()!=result:
-                    # Cryptographic prefix collision / user-modified file.
-                    idx=2
-                    while (outdir/f'{stem}_hs_{digest[:12]}_{idx}.png').exists():
-                        idx+=1
-                    target=outdir/f'{stem}_hs_{digest[:12]}_{idx}.png'
-                if not target.exists():
-                    target.write_bytes(result)
-                newref='./textures/'+target.name
-                fingerprints[digest]=newref
+            target=pool.store_bytes(png_filename(source.name),result)
+            newref='./'+target.relative_to(pool.root).as_posix()
+            if target.name not in converted:
                 converted.append(target.name)
             changes[ref]=newref
         except Exception as exc:
             issues.append(finding('ERROR',ref,f'PNG packaging failed: {exc}'))
-    for previous,new in changes.items():
-        content=content.replace('@'+previous+'@','@'+new+'@')
+    content=ASSET_RE.sub(lambda m: '@'+changes.get(m.group(1),m.group(1))+'@',content)
     if changes:
         usda_path.write_text(content,encoding='utf-8')
     for ref in references(content):
@@ -127,6 +108,14 @@ def convert_textures_to_png(usda_path, overwrite=True):
 # These suffixes describe channel layouts, not just image content. Keep both
 # the material base and its suffix intact when publishing packed Horizon maps.
 _HORIZON_SUFFIX = re.compile(r'(_MESA|_MEO|_BR|_BA|_B)$', re.IGNORECASE)
+_LEGACY_HASH = re.compile(r'_hs_[0-9a-f]{12}(?:_\d+)?$', re.IGNORECASE)
+
+
+def png_filename(filename):
+    """Preserve the original stem and any Horizon suffix, stripping old export hashes."""
+    stem = _LEGACY_HASH.sub('', Path(filename).stem)
+    return (re.sub(r'[^A-Za-z0-9_.-]', '_', stem) or 'texture') + '.png'
+
 
 
 class SharedTexturePool:
@@ -135,9 +124,9 @@ class SharedTexturePool:
     Blender writes raw textures beside its USDA using source basenames. Run
     that export in isolation, then publish only the final referenced files.
     """
-    def __init__(self, root):
+    def __init__(self, root, texture_folder='textures'):
         self.root = Path(root).resolve()
-        self.folder = self.root / 'textures'
+        self.folder = self.root / texture_folder
         self._files = None
         self._fingerprints = {}
 
@@ -154,13 +143,21 @@ class SharedTexturePool:
             self._files[path.name.casefold()] = path
             # Named channel maps are reused by matching name instead, so a
             # material never inherits an unrelated material's packed map name.
-            if path.is_file() and is_texture_reference(path.name) and not _HORIZON_SUFFIX.search(path.stem):
+            if (path.is_file() and is_texture_reference(path.name)
+                    and not _HORIZON_SUFFIX.search(path.stem)
+                    and not _LEGACY_HASH.search(path.stem)):
                 self._fingerprints.setdefault(self._key(path, path.read_bytes()), path)
 
     def store(self, source):
         """Reuse identical ordinary textures; preserve named channel-map suffixes."""
+        return self.store_bytes(source.name, source.read_bytes())
+
+    def store_bytes(self, filename, data):
+        """Store processed bytes under a clean filename; hash only internally."""
         self._initialise()
-        data = source.read_bytes()
+        source = Path(filename)
+        stem = _LEGACY_HASH.sub('', source.stem)
+        source = source.with_name((stem or 'texture') + source.suffix)
         key = self._key(source, data)
         suffix_match = _HORIZON_SUFFIX.search(source.stem)
         if not suffix_match and key in self._fingerprints:

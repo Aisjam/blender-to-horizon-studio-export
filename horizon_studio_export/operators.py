@@ -134,9 +134,14 @@ def _export_staged(context, source_objects, outfile, settings):
             raise RuntimeError(f"Blender did not create {outfile.name}")
     converted = []
     issues = []
+    # Use a separate, isolated folder for processed textures. A normalised
+    # image can keep its original name even if its raw exported bytes differ.
+    texture_folder = 'textures'
     if settings.convert_png or settings.normalise_png:
+        texture_folder = 'packaged_textures'
         converted, issues = package_textures(outfile, settings.overwrite,
-                                            settings.normalise_png, options(settings))
+                                            settings.normalise_png, options(settings),
+                                            texture_folder=texture_folder)
     errors = [f for f in issues if f['severity'] == 'ERROR']
     if errors:
         raise RuntimeError('PNG export validation failed: ' + '; '.join(f['message'] for f in errors))
@@ -145,7 +150,7 @@ def _export_staged(context, source_objects, outfile, settings):
     if settings.use_horizon_naming and settings.export_materials:
         if settings.update_usda_references:
             try:
-                naming_findings,naming_manifest=process_stage(outfile,naming_plans,settings)
+                naming_findings,naming_manifest=process_stage(outfile,naming_plans,settings,texture_folder=texture_folder)
             except ImportError:
                 naming_findings=[{'severity':'WARNING','message':'OpenUSD Python bindings unavailable: naming skipped safely'}]
             except Exception as exc:

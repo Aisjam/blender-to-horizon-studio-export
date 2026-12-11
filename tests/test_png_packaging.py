@@ -38,8 +38,46 @@ class TestPackagedReferences(unittest.TestCase):
             self.assertEqual(len(converted),2)
             refs=references(usd.read_text())
             self.assertEqual(refs[0],refs[2]);self.assertNotEqual(refs[0],refs[1])
-            self.assertTrue(all(ref.startswith('./textures/') for ref in refs))
+            self.assertEqual(refs, ['./textures/same.png', './textures/same02.png', './textures/same.png'])
             self.assertEqual((root/'a'/'same.png').read_bytes(),make_png((255,0,0)))
+            self.assertFalse(any(f['severity']=='ERROR' for f in issues))
+
+    def test_clean_filename_and_legacy_references(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            folder=root/'textures'
+            folder.mkdir()
+            legacy=folder/'Clouds_hs_9aee1e97f5d3.png'
+            red=make_png((255,0,0))
+            legacy.write_bytes(red)
+            usd=root/'asset.usda'
+            usd.write_text(f'asset inputs:file = @./textures/{legacy.name}@')
+            converted, issues=package_textures(usd)
+            self.assertEqual(converted, ['Clouds.png'])
+            self.assertEqual(references(usd.read_text()), ['./textures/Clouds.png'])
+            self.assertEqual((folder/'Clouds.png').read_bytes(), red)
+            self.assertEqual(legacy.read_bytes(), red)
+            self.assertFalse(issues)
+            # Repackaging is idempotent; the old hashed file remains untouched.
+            self.assertEqual(package_textures(usd)[0], ['Clouds.png'])
+            self.assertEqual(len(list(folder.iterdir())), 2)
+
+    def test_normalisation_in_isolated_folder_keeps_original_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            (root/'textures').mkdir()
+            source=root/'textures'/'Clouds.png'
+            original=make_png((255,0,0))
+            source.write_bytes(original)
+            usd=root/'asset.usda'
+            usd.write_text('asset inputs:file = @./textures/Clouds.png@')
+            converted, issues=package_textures(
+                usd, normalise=True, options={'colour':'RGBA','depth':'8'},
+                texture_folder='packaged_textures')
+            self.assertEqual(converted, ['Clouds.png'])
+            self.assertEqual(references(usd.read_text()), ['./packaged_textures/Clouds.png'])
+            self.assertEqual(source.read_bytes(), original)
+            self.assertNotEqual((root/'packaged_textures'/'Clouds.png').read_bytes(), original)
             self.assertFalse(any(f['severity']=='ERROR' for f in issues))
 
     def test_invalid_and_missing_references(self):
@@ -89,6 +127,24 @@ class TestSharedTexturePool(unittest.TestCase):
             SharedTexturePool(root).publish(third, root / 'Arch.usda')
             self.assertEqual(references((root / 'Arch.usda').read_text()), refs_a)
             self.assertEqual(len(list((root / 'textures').iterdir())), 2)
+
+    def test_publish_uses_clean_name_not_existing_legacy_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root/'textures').mkdir()
+            clouds = make_png((255,0,0))
+            legacy = root/'textures'/'Clouds_hs_9aee1e97f5d3.png'
+            legacy.write_bytes(clouds)
+            first = self._stage(root, 'Tower', {'Clouds.png': clouds})
+            second = self._stage(root, 'Platform', {'Clouds.png': clouds})
+            pool = SharedTexturePool(root)
+            pool.publish(first, root/'Tower.usda')
+            pool.publish(second, root/'Platform.usda')
+            for asset in ('Tower', 'Platform'):
+                self.assertEqual(references((root/(asset+'.usda')).read_text()), ['./textures/Clouds.png'])
+            self.assertEqual((root/'textures'/'Clouds.png').read_bytes(), clouds)
+            self.assertEqual(legacy.read_bytes(), clouds)
+            self.assertEqual(len(list((root/'textures').iterdir())), 2)
 
     def test_packed_map_names_preserved_and_collisions_safe(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -148,7 +148,7 @@ def _material_png_file(shader,input_name,usda):
     return _read_png(info[2],usda) if info else None
 
 
-def process_stage(usda_path,plans,settings):
+def process_stage(usda_path,plans,settings,texture_folder="textures"):
     """Rename only material copies already present in exported USDA.
 
     Repack _BR/_BA and conservative _MEO/_MESA cases. If any source is
@@ -160,7 +160,7 @@ def process_stage(usda_path,plans,settings):
     if not stage:raise RuntimeError('Could not open exported USD stage')
     findings=[]
     manifest=[]
-    folder=usda.parent/'textures';folder.mkdir(exist_ok=True)
+    folder=usda.parent/texture_folder;folder.mkdir(exist_ok=True)
     mat_prims={prim.GetName():prim for prim in stage.Traverse() if prim.IsA(UsdShade.Material)}
     for plan in plans:
         temp_name=plan['temporary']

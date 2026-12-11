@@ -101,12 +101,12 @@ Exports/HorizonStudio/
 ├── Tower.usda
 ├── Platform.usda
 ├── textures/
-│   ├── Stone_hs_a1b2c3d4e5f6.png
-│   └── Gradient_4Color_hs_b2c3d4e5f6a1.png
+│   ├── Stone.png
+│   └── Gradient_4Color.png
 └── horizon_export_report.json
 ```
 
-Individual USDA files use relative `./textures/…` references to the shared directory. Identical image files are reused across assets and later exports to the same folder. If different images have the same name, collision-safe names keep existing assets intact; optional Horizon channel-map suffixes remain at the end of the filename. USD material definitions stay in each asset, and the shared image files are stored once. Keep the USDA files and shared textures directory together when moving or importing them. Existing per-asset folders from earlier exports are not changed or removed.
+Individual USDA files use relative `./textures/…` references to the shared directory. Identical image files are reused across assets and later exports to the same folder. Original texture names are preserved (e.g. `Clouds.png`), with content hashes used internally only. If different images have the same name, a numeric suffix such as `Clouds02.png` keeps existing assets intact; optional Horizon channel-map suffixes remain at the end of the filename (e.g. `Clouds02_BR.png`). New exports do not reuse legacy `_hs_<hash>` filenames; existing files and references are left untouched. USD material definitions stay in each asset, and the shared image files are stored once. Keep the USDA files and shared textures directory together when moving or importing them. Existing per-asset folders from earlier exports are not changed or removed.
 
 ## Technical limitations and known issues
 
@@ -237,7 +237,7 @@ Exports/HorizonStudio/
 ├── textures/
 │   ├── ChronolithLevel_BR.png
 │   ├── ChronolithLevel_MEO.png
-│   └── Stone_hs_a1b2c3d4e5f6.png  # original map retained when packing cannot safely replace it
+│   └── Stone.png  # original map retained when packing cannot safely replace it
 ├── horizon_naming_validation.json
 └── horizon_export_report.json
 ```

@@ -27,10 +27,10 @@ bpy.ops.object.select_all(action='SELECT')
 png = encode_png(struct.pack('>HHHH',65535,0,0,65535),1,1,depth=8)
 def stage(context, objects, path, settings):
     (path.parent / 'textures').mkdir()
-    name = 'alternate.png' if objects[0].name == 'Tower' else 'stone.png'
+    name = 'alternate.png' if objects[0].name == 'Tower' else 'Clouds.png'
     (path.parent / 'textures' / name).write_bytes(png)
     path.write_text(f'asset inputs:file = @./textures/{name}@')
-    converted, findings = package_textures(path)
+    converted, findings = package_textures(path, texture_folder='packaged_textures')
     return {'file':str(path), 'objects':[o.name for o in objects],
             'png_converted':converted, 'horizon_naming':[], 'warnings':[], 'texture_findings':findings}
 operators._export_staged = stage
@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert {p.name for p in root.iterdir() if p.is_dir()} == {'textures'}
     assert len(list((root/'textures').iterdir())) == 1
     paths = [references(p.read_text())[0] for p in files]
-    assert len(set(paths)) == 1
+    assert set(paths) == {'./textures/Clouds.png'}
     assert (root/paths[0]).read_bytes() == png
     report = json.loads((root/'horizon_export_report.json').read_text())
     for asset in report['assets']:
